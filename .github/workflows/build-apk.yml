@@ -1,0 +1,61 @@
+name: build-apk
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: 补齐 Android SDK 组件
+        run: |
+          SDK="$ANDROID_HOME"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SM" ]; then
+            yes | "$SM" --licenses > /dev/null 2>&1 || true
+            "$SM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          fi
+          ls "$SDK/platforms" || true
+
+      - name: 编译 APK
+        run: gradle assembleDebug --no-daemon --console=plain
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecg-monitor-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: 发布到 Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          TAG="v1.0.${{ github.run_number }}"
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          gh release create "$TAG" "$APK" \
+            --title "ECG Monitor $TAG" \
+            --notes "自动构建的 debug APK
+
+- SHA-256: \`$SHA\`" \
+            || echo "发布跳过（可能已存在）"

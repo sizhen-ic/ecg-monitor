@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>心电监测</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; width: 100%; color: #e8eefc; overflow: hidden;
+    font-family: -apple-system, "Roboto", "Noto Sans SC", sans-serif; }
+
+  /* ===== 动态背景：红色辉光 + 跳动的心 + 流动的心电图 ===== */
+  body { background: radial-gradient(circle at 50% 42%, #2c0a12 0%, #0b0810 48%, #04070d 100%); }
+  #bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  #bg svg { width: 100%; height: 100%; display: block; }
+
+
+
+  #app { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; }
+
+  header { display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px 0; font-size: 13px; color: #8a7a86; letter-spacing: .5px; }
+  header .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: #f05c5c; margin-right: 7px; vertical-align: 1px; }
+  header .dot.on { background: #2ee89a; box-shadow: 0 0 10px #2ee89a88; }
+  #gear { width: 34px; height: 34px; border-radius: 50%; border: 1px solid #3a2430;
+    background: #170b12; color: #c9a3ae; font-size: 17px; line-height: 1;
+    display: flex; align-items: center; justify-content: center; }
+
+  #main { flex: 1; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; position: relative; }
+  #hr { font-size: 128px; font-weight: 200; line-height: 1; letter-spacing: -4px;
+    font-variant-numeric: tabular-nums; color: #fff0f2;
+    text-shadow: 0 0 30px rgba(255,70,80,.45); transition: color .25s; }
+  #hr.warn { color: #ff6b6b; text-shadow: 0 0 30px rgba(255,107,107,.55); }
+  #hr.low  { color: #63b3ff; text-shadow: 0 0 26px rgba(99,179,255,.35); }
+  #unit { font-size: 16px; color: #8a5f68; letter-spacing: 6px; margin-top: 6px; }
+  #msg { position: absolute; bottom: 10px; font-size: 12px; color: #7c5f68;
+    max-width: 88%; text-align: center; line-height: 1.5; }
+
+  #chartBox { position: relative; z-index: 1; height: 30%; padding: 0 12px 8px; }
+  canvas { width: 100%; height: 100%; display: block; }
+
+  #bottomBar { position: relative; z-index: 2; display: flex; justify-content: flex-end;
+    padding: 0 16px 16px; }
+  #aiBtn { padding: 11px 18px; border-radius: 22px; border: 0; background: #7a1626;
+    color: #ffd9df; font-size: 14px; box-shadow: 0 6px 20px #7a162655; }
+
+  /* 设置面板 */
+  #panel { position: fixed; inset: 0; z-index: 5; background: #04070df2; display: none;
+    flex-direction: column; padding: 22px 20px; overflow-y: auto; }
+  #panel.show { display: flex; }
+  #panel h2 { font-size: 16px; font-weight: 500; margin: 6px 0 14px; color: #e8d6da; }
+  label { font-size: 12px; color: #8a7a86; margin: 10px 0 5px; display: block; }
+  input { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid #3a2430;
+    background: #120a10; color: #f2e6e9; font-size: 13px; outline: none; }
+  input:focus { border-color: #ff5a6a; }
+  .row { display: flex; gap: 10px; margin-top: 20px; }
+  button.act { flex: 1; padding: 13px; border-radius: 10px; border: 0; font-size: 15px; }
+  #save { background: #7a1626; color: #ffd9df; }
+  #close { background: #1a0f16; color: #c9a3ae; }
+  .hint { font-size: 11px; color: #6f5560; margin-top: 16px; line-height: 1.7; }
+
+  /* 诊断报告 */
+  #report { position: fixed; inset: 0; z-index: 6; background: #0009; display: none;
+    align-items: flex-end; }
+  #report.show { display: flex; }
+  #reportCard { width: 100%; max-height: 72%; background: #120a10;
+    border-radius: 18px 18px 0 0; padding: 18px 20px 22px; display: flex;
+    flex-direction: column; border-top: 1px solid #3a2430; }
+  #reportTitle { font-size: 15px; color: #ffd9df; margin: 0 0 10px; font-weight: 500; }
+  #reportBody { flex: 1; overflow-y: auto; font-size: 14px; line-height: 1.75;
+    color: #d6c2c8; white-space: pre-wrap; }
+  #reportClose { margin-top: 14px; padding: 12px; border-radius: 10px; border: 0;
+    background: #1a0f16; color: #c9a3ae; font-size: 15px; }
+  .spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid #ff5a6a; border-top-color: transparent;
+    animation: sp .8s linear infinite; vertical-align: -1px; margin-right: 8px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div id="bg">
+  <svg id="bgSvg" viewBox="0 0 1080 2400" preserveAspectRatio="xMidYMid slice"
+       xmlns="http://www.w3.org/2000/svg">
+    <g id="ecgScroll">
+      <animateTransform attributeName="transform" type="translate"
+                        from="0 0" to="-1080 0" dur="2.55s" repeatCount="indefinite"/>
+    </g>
+    <g transform="translate(540,1210)">
+      <g>
+        <animateTransform attributeName="transform" type="scale"
+                          values="1;1.10;0.985;1.045;1" keyTimes="0;0.09;0.18;0.27;1"
+                          dur="0.85s" repeatCount="indefinite"/>
+        <path id="heartGlow"  fill="none" stroke="#ff1e33" stroke-width="26" opacity=".10" stroke-linejoin="round"/>
+        <path id="heartMid"   fill="none" stroke="#ff2b3a" stroke-width="13" opacity=".22" stroke-linejoin="round"/>
+        <path id="heartSoft"  fill="none" stroke="#ff4b58" stroke-width="6"  opacity=".45" stroke-linejoin="round"/>
+        <path id="heartLine"  fill="none" stroke="#ff7a84" stroke-width="2.4" stroke-linejoin="round"/>
+      </g>
+    </g>
+  </svg>
+</div>
+
+<div id="app">
+  <header>
+    <span><span class="dot" id="dot"></span><span id="status">连接中…</span></span>
+    <div id="gear">⚙</div>
+  </header>
+
+  <div id="main">
+    <div id="hr">--</div>
+    <div id="unit">B P M</div>
+    <div id="msg"></div>
+  </div>
+
+  <div id="chartBox"><canvas id="chart"></canvas></div>
+  <div id="bottomBar"><button id="aiBtn">AI 诊断</button></div>
+</div>
+
+<div id="report">
+  <div id="reportCard">
+    <h3 id="reportTitle">AI 诊断</h3>
+    <div id="reportBody"></div>
+    <button id="reportClose">关闭</button>
+  </div>
+</div>
+
+<div id="panel">
+  <h2>连接设置</h2>
+  <label>华为云 Access Key（AK）</label>
+  <input id="ak" placeholder="访问密钥 ID" autocomplete="off">
+  <label>华为云 Secret Key（SK）</label>
+  <input id="sk" placeholder="访问密钥 Secret" autocomplete="off">
+  <label>DeepSeek API Key（用于 AI 诊断）</label>
+  <input id="dskey" placeholder="sk-..." autocomplete="off">
+  <label>应用接入地址（接入信息 → HTTPS 那一行）</label>
+  <input id="host" placeholder="xxxxxx.st1.iotda-app.cn-north-4.myhuaweicloud.com" autocomplete="off">
+  <label>项目 ID</label>
+  <input id="project" placeholder="32 位十六进制" autocomplete="off">
+  <label>设备 ID / 区域</label>
+  <input id="device" placeholder="你的设备 ID" autocomplete="off">
+  <input id="region" value="cn-north-4" style="margin-top:8px" autocomplete="off">
+  <div class="row">
+    <button class="act" id="close">取消</button>
+    <button class="act" id="save">保存并连接</button>
+  </div>
+  <div class="hint">
+    AK/SK 在华为云「我的凭证 → 访问密钥」；<br>
+    DeepSeek Key 在 platform.deepseek.com 创建；<br>
+    所有凭据只保存在本机，不上传。
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ================= 动态背景：心形 + 流动心电图 ================= */
+  var W = 1080, CY = 1210, ECG_Y = 1320;
+
+  function heartPath(cx, cy, s) {
+    var d = '';
+    for (var i = 0; i <= 360; i += 2) {
+      var t = i * Math.PI / 180;
+      var x = 16 * Math.pow(Math.sin(t), 3);
+      var y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      d += (i === 0 ? 'M' : 'L') + (cx + x * s).toFixed(1) + ' ' + (cy - y * s).toFixed(1);
+    }
+    return d + 'Z';
+  }
+
+  // 一段 1080 宽的心电波形（3 个心跳）
+  function ecgPath(width, y, beats, amp) {
+    var pts = [[0, y]];
+    var x = 0, step = width / beats;
+    for (var b = 0; b < beats; b++) {
+      x += step * 0.52; pts.push([x, y]);
+      x += step * 0.06; pts.push([x, y - amp * 0.10]);
+      x += step * 0.05; pts.push([x, y]);
+      x += step * 0.045; pts.push([x, y + amp * 0.14]);
+      x += step * 0.05; pts.push([x, y - amp * 0.95]);
+      x += step * 0.05; pts.push([x, y + amp * 0.32]);
+      x += step * 0.09; pts.push([x, y]);
+      x += step * 0.10; pts.push([x, y - amp * 0.24]);
+      x += step * 0.07; pts.push([x, y]);
+    }
+    pts.push([width, y]);
+    return pts.map(function (p, i) {
+      return (i === 0 ? 'M' : 'L') + p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+    }).join('');
+  }
+
+  var hp = heartPath(0, 0, 13.2);
+  ['heartGlow', 'heartMid', 'heartSoft', 'heartLine'].forEach(function (id) {
+    $(id).setAttribute('d', hp);
+  });
+
+  var d = ecgPath(W, ECG_Y, 3, 150);
+  var scroll = $('ecgScroll');
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  for (var k = 0; k < 3; k++) {
+    var g = document.createElementNS(SVGNS, 'g');
+    g.setAttribute('transform', 'translate(' + (k * W) + ',0)');
+    [[36, '#ff1e33', '.10'], [16, '#ff2b3a', '.22'], [7, '#ff4b58', '.5'], [2.6, '#ff9aa2', '1']]
+      .forEach(function (st) {
+        var p = document.createElementNS(SVGNS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('fill', 'none');
+        p.setAttribute('stroke', st[1]);
+        p.setAttribute('stroke-width', st[0]);
+        p.setAttribute('opacity', st[2]);
+        p.setAttribute('stroke-linejoin', 'round');
+        p.setAttribute('stroke-linecap', 'round');
+        g.appendChild(p);
+      });
+    scroll.appendChild(g);
+  }
+
+  /* ================= 心率显示 ================= */
+  var lastHr = null, samples = [], MAX = 120;
+  var cvs = $('chart'), ctx = cvs.getContext('2d');
+  var lastSeq = 0, lastStatus = '';
+
+  function fitCanvas() {
+    var r = cvs.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    cvs.width = Math.max(1, Math.round(r.width * dpr));
+    cvs.height = Math.max(1, Math.round(r.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function draw() {
+    var r = cvs.getBoundingClientRect(), w = r.width, h = r.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255,110,110,.09)';
+    ctx.lineWidth = 1;
+    for (var y = 0; y <= 4; y++) {
+      var yy = Math.round(h * y / 4) + .5;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
+    }
+    if (samples.length < 2) return;
+
+    var lo = 40, hi = 160;
+    for (var i = 0; i < samples.length; i++) {
+      lo = Math.min(lo, samples[i]); hi = Math.max(hi, samples[i]);
+    }
+    var pad = Math.max(8, (hi - lo) * 0.25);
+    lo -= pad; hi += pad;
+
+    var n = MAX, dx = w / (n - 1), off = n - samples.length;
+    ctx.beginPath();
+    for (var j = 0; j < samples.length; j++) {
+      var x = (off + j) * dx;
+      var y2 = h - (samples[j] - lo) / (hi - lo) * h;
+      if (j === 0) ctx.moveTo(x, y2); else ctx.lineTo(x, y2);
+    }
+    ctx.strokeStyle = '#ff5a6a';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = '#ff5a6a88';
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    var lx = (off + samples.length - 1) * dx;
+    var ly = h - (samples[samples.length - 1] - lo) / (hi - lo) * h;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd6dc';
+    ctx.fill();
+  }
+
+  function apply(st) {
+    var dot = $('dot'), hr = $('hr'), msg = $('msg'), status = $('status');
+    if (st.cfg === false) {
+      status.textContent = '未配置';
+      dot.className = 'dot';
+      msg.textContent = '点右上角 ⚙ 填写华为云 AK/SK';
+      return;
+    }
+    if (st.ok && typeof st.hr === 'number') {
+      var fresh = (st.age >= 0 && st.age <= 90);
+      dot.className = fresh ? 'dot on' : 'dot';
+      status.textContent = fresh ? '在线' : '离线（旧数据）';
+      hr.textContent = st.hr;
+      hr.className = st.hr > 120 ? 'warn' : (st.hr > 0 && st.hr < 50 ? 'low' : '');
+      var t = st.evt ? ('云端时间 ' + st.evt.replace('T', ' ').replace('Z', '') + ' UTC') : '';
+      if (st.age >= 0) t += (t ? ' · ' : '') + st.age + ' 秒前';
+      msg.textContent = t;
+      if (st.hr !== lastHr) {
+        lastHr = st.hr;
+        samples.push(st.hr);
+        while (samples.length > MAX) samples.shift();
+        draw();
+      }
+    } else {
+      dot.className = 'dot';
+      status.textContent = '离线';
+      msg.textContent = st.err || '暂时没有数据';
+    }
+  }
+
+  function tick() {
+    try {
+      var raw = window.Ecg ? window.Ecg.state() : null;
+      if (raw) apply(JSON.parse(raw));
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---------- AI 诊断 ----------
+  function openReport(title, body, withSpin) {
+    $('reportTitle').textContent = title;
+    $('reportBody').innerHTML = withSpin
+      ? '<span class="spin"></span>' + body
+      : body.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    $('report').classList.add('show');
+  }
+
+  function renderReport(r) {
+    var title = r.auto ? '⚠ 异常心率提醒' : 'AI 诊断';
+    if (r.status === 'running') openReport(title, '正在根据最近的心率生成诊断…', true);
+    else openReport(title, r.text || '（空）', false);
+  }
+
+  function pollReport() {
+    try {
+      if (!window.Ecg) return;
+      var r = JSON.parse(window.Ecg.report());
+      if (r.seq > 0 && (r.seq !== lastSeq || r.status !== lastStatus)) {
+        lastSeq = r.seq; lastStatus = r.status;
+        renderReport(r);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---------- 设置 ----------
+  $('gear').onclick = function () {
+    var cfg = {};
+    try { cfg = JSON.parse(window.Ecg.config()); } catch (e) {}
+    $('ak').value = cfg.ak || '';
+    $('sk').value = cfg.sk || '';
+    $('dskey').value = cfg.dskey || '';
+    $('host').value = cfg.host || '';
+    $('project').value = cfg.project || '';
+    $('device').value = cfg.device || '';
+    $('region').value = cfg.region || 'cn-north-4';
+    $('panel').classList.add('show');
+  };
+  $('close').onclick = function () { $('panel').classList.remove('show'); };
+  $('save').onclick = function () {
+    var o = {
+      ak: $('ak').value, sk: $('sk').value, dskey: $('dskey').value,
+      host: $('host').value.trim(), project: $('project').value.trim(),
+      device: $('device').value, region: $('region').value || 'cn-north-4'
+    };
+    try { window.Ecg.save(JSON.stringify(o)); } catch (e) {}
+    $('panel').classList.remove('show');
+  };
+
+  $('aiBtn').onclick = function () {
+    try { window.Ecg.diagnose(); } catch (e) {}
+    openReport('AI 诊断', '正在根据最近的心率生成诊断…', true);
+  };
+  $('reportClose').onclick = function () { $('report').classList.remove('show'); };
+
+  window.addEventListener('resize', fitCanvas);
+  setInterval(tick, 1000);
+  setInterval(pollReport, 1000);
+  setTimeout(function () { tick(); fitCanvas(); }, 300);
+})();
+</script>
+</body>
+</html>

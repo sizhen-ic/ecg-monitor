@@ -1,0 +1,21 @@
+# Android
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+.DS_Store
+captures/
+*.apk
+*.ap_
+*.dex
+*.class
+
+# 签名文件（绝不要提交）
+*.jks
+*.keystore
+*.p12
+
+# 本地凭据
+credentials.csv
+*.env
