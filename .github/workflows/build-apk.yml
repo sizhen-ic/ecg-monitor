@@ -53,9 +53,6 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           TAG="v1.0.${{ github.run_number }}"
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-          gh release create "$TAG" "$APK" \
-            --title "ECG Monitor $TAG" \
-            --notes "自动构建的 debug APK
-
-- SHA-256: \`$SHA\`" \
+          NOTE=$(printf '自动构建的 debug APK\n\nSHA-256: %s' "$SHA")
+          gh release create "$TAG" "$APK" --title "ECG Monitor $TAG" --notes "$NOTE" \
             || echo "发布跳过（可能已存在）"
