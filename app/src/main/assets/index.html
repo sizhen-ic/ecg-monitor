@@ -85,12 +85,12 @@
   <svg id="bgSvg" viewBox="0 0 1080 2400" preserveAspectRatio="xMidYMid slice"
        xmlns="http://www.w3.org/2000/svg">
     <g id="ecgScroll">
-      <animateTransform attributeName="transform" type="translate"
+      <animateTransform id="scrollAnim" attributeName="transform" type="translate"
                         from="0 0" to="-1080 0" dur="2.55s" repeatCount="indefinite"/>
     </g>
     <g transform="translate(540,1210)">
       <g>
-        <animateTransform attributeName="transform" type="scale"
+        <animateTransform id="beatAnim" attributeName="transform" type="scale"
                           values="1;1.10;0.985;1.045;1" keyTimes="0;0.09;0.18;0.27;1"
                           dur="0.85s" repeatCount="indefinite"/>
         <path id="heartGlow"  fill="none" stroke="#ff1e33" stroke-width="26" opacity=".10" stroke-linejoin="round"/>
@@ -217,6 +217,21 @@
     scroll.appendChild(g);
   }
 
+  /* ================= 背景节奏跟随心率 ================= */
+  var beatAnim = document.getElementById('beatAnim');
+  var scrollAnim = document.getElementById('scrollAnim');
+  var lastPace = 0;
+
+  function setPace(hr) {
+    if (!hr || hr <= 0) hr = 75;
+    hr = Math.max(40, Math.min(180, hr));
+    if (Math.abs(hr - lastPace) < 2) return;
+    lastPace = hr;
+    var beat = 60 / hr;
+    beatAnim.setAttribute('dur', beat.toFixed(3) + 's');
+    scrollAnim.setAttribute('dur', (beat * 3).toFixed(3) + 's');
+  }
+
   /* ================= 心率显示 ================= */
   var lastHr = null, samples = [], MAX = 120;
   var cvs = $('chart'), ctx = cvs.getContext('2d');
@@ -288,6 +303,7 @@
       var t = st.evt ? ('云端时间 ' + st.evt.replace('T', ' ').replace('Z', '') + ' UTC') : '';
       if (st.age >= 0) t += (t ? ' · ' : '') + st.age + ' 秒前';
       msg.textContent = t;
+      setPace(st.hr);
       if (st.hr !== lastHr) {
         lastHr = st.hr;
         samples.push(st.hr);
