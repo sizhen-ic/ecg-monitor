@@ -76,6 +76,9 @@
   button.act { flex: 1; padding: 13px; border-radius: 10px; border: 0; font-size: 15px; }
   #save { background: #7a1626; color: #ffd9df; }
   #close { background: #1a0f16; color: #c9a3ae; }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px;
+    color: #c9a3ae; margin: 6px 0 0; }
+  .chk input { width: auto; margin: 0; }
   .hint { font-size: 11px; color: #6f5560; margin-top: 16px; line-height: 1.7; }
 
   /* 诊断报告 */
@@ -163,6 +166,8 @@
   <label>设备 ID / 区域</label>
   <input id="device" placeholder="你的设备 ID" autocomplete="off">
   <input id="region" value="cn-north-4" style="margin-top:8px" autocomplete="off">
+  <label>心率异常语音报警</label>
+  <label class="chk"><input type="checkbox" id="voice" checked> 心率 &gt;120 或 &lt;50 时语音播报（60 秒一次）</label>
   <div class="row">
     <button class="act" id="close">取消</button>
     <button class="act" id="save">保存并连接</button>
@@ -553,6 +558,7 @@
     $('project').value = cfg.project || '';
     $('device').value = cfg.device || '';
     $('region').value = cfg.region || 'cn-north-4';
+    $('voice').checked = (cfg.voice !== false);
     $('panel').classList.add('show');
   };
   $('close').onclick = function () { $('panel').classList.remove('show'); };
@@ -560,7 +566,8 @@
     var o = {
       ak: $('ak').value, sk: $('sk').value, dskey: $('dskey').value,
       host: $('host').value.trim(), project: $('project').value.trim(),
-      device: $('device').value, region: $('region').value || 'cn-north-4'
+      device: $('device').value, region: $('region').value || 'cn-north-4',
+      voice: $('voice').checked
     };
     try { window.Ecg.save(JSON.stringify(o)); } catch (e) {}
     $('panel').classList.remove('show');
