@@ -334,23 +334,50 @@
     ctx.fill();
   }
 
+  /* 由心率合成示意心电波形（PQRST 模板）。仅当设备不上传真实 ECG 时使用，界面会标明「示意」 */
+  function synthWave(hr) {
+    var fs = 100, secs = 2, n = fs * secs;
+    var period = 60 / hr;
+    var out = new Uint8Array(n);
+    for (var i = 0; i < n; i++) {
+      var ph = ((i / fs) / period) % 1;
+      var v = 0;
+      if (ph < 0.08) v = 0;
+      else if (ph < 0.14) v = 0.12 * Math.sin((ph - 0.08) / 0.06 * Math.PI);
+      else if (ph < 0.20) v = 0;
+      else if (ph < 0.225) v = -0.18 * Math.sin((ph - 0.20) / 0.025 * Math.PI);
+      else if (ph < 0.255) v = Math.sin((ph - 0.225) / 0.03 * Math.PI);
+      else if (ph < 0.29) v = -0.30 * Math.sin((ph - 0.255) / 0.035 * Math.PI);
+      else if (ph < 0.32) v = 0;
+      else if (ph < 0.50) v = 0.28 * Math.sin((ph - 0.32) / 0.18 * Math.PI);
+      else v = 0;
+      out[i] = Math.max(0, Math.min(255, Math.round(128 + v * 90)));
+    }
+    return out;
+  }
+
   function drawWave(w, h) {
     gridLines(w, h, 8, 4);
-    if (!waveSamples || waveSamples.length < 4) { hint('暂无心电波形：当前设备只上报心率'); return; }
+    var data = waveSamples, syn = false;
+    if (!data || data.length < 4) {
+      if (!(lastHr > 0)) { hint('暂无心率数据'); return; }
+      data = synthWave(lastHr);
+      syn = true;
+    }
 
-    var n = waveSamples.length;
+    var n = data.length;
     var lo = 255, hi = 0;
-    for (var i = 0; i < n; i++) { lo = Math.min(lo, waveSamples[i]); hi = Math.max(hi, waveSamples[i]); }
+    for (var i = 0; i < n; i++) { lo = Math.min(lo, data[i]); hi = Math.max(hi, data[i]); }
     if (hi - lo < 24) { var mid = (hi + lo) / 2; lo = mid - 12; hi = mid + 12; }
 
     var pad = 4;
     ctx.beginPath();
     for (var j = 0; j < n; j++) {
       var x = j * w / (n - 1);
-      var y = h - ((waveSamples[j] - lo) / (hi - lo) * (h - pad * 2) + pad);
+      var y = h - ((data[j] - lo) / (hi - lo) * (h - pad * 2) + pad);
       if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = '#ff6b78';
+    ctx.strokeStyle = syn ? '#ff9aa6' : '#ff6b78';
     ctx.lineWidth = 1.6;
     ctx.lineJoin = 'round';
     ctx.shadowColor = '#ff5a6a88';
@@ -358,10 +385,15 @@
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    ctx.fillStyle = '#7c5f68';
+    ctx.fillStyle = syn ? '#b07a86' : '#7c5f68';
     ctx.font = '10px sans-serif';
-    ctx.fillText(n + ' 点 · 100 Hz · 2 s', 4, 12);
-    ctx.fillText('8-bit · 云端上报', 4, h - 4);
+    if (syn) {
+      ctx.fillText('示意波形 · 按 ' + Math.round(lastHr) + ' bpm 合成', 4, 12);
+      ctx.fillText('本设备未上传原始 ECG，非实测波形', 4, h - 4);
+    } else {
+      ctx.fillText(n + ' 点 · 100 Hz · 2 s', 4, 12);
+      ctx.fillText('8-bit · 云端上报', 4, h - 4);
+    }
   }
 
   /* 迭代基 2 FFT */
@@ -395,15 +427,20 @@
 
   function drawSpec(w, h) {
     gridLines(w, h, 5, 4);
-    if (!waveSamples || waveSamples.length < 16) { hint('暂无心电波形：当前设备只上报心率'); return; }
+    var data = waveSamples, syn = false;
+    if (!data || data.length < 16) {
+      if (!(lastHr > 0)) { hint('暂无心率数据'); return; }
+      data = synthWave(lastHr);
+      syn = true;
+    }
 
     var N = 256;
     var re = new Float64Array(N), im = new Float64Array(N);
-    var n = Math.min(waveSamples.length, N);
+    var n = Math.min(data.length, N);
     var mean = 0;
-    for (var i = 0; i < n; i++) mean += waveSamples[i];
+    for (var i = 0; i < n; i++) mean += data[i];
     mean /= n;
-    for (var k = 0; k < n; k++) re[k] = waveSamples[k] - mean;
+    for (var k = 0; k < n; k++) re[k] = data[k] - mean;
     fft(re, im);
 
     var half = N / 2;
@@ -421,11 +458,12 @@
       ctx.fillRect(c * bw - bw * 0.35, h - bh, Math.max(1, bw * 0.7), bh);
     }
 
-    ctx.fillStyle = '#7c5f68';
+    ctx.fillStyle = syn ? '#b07a86' : '#7c5f68';
     ctx.font = '10px sans-serif';
     ctx.fillText('0', 2, h - 2);
     ctx.fillText('25 Hz', w / 2 - 12, h - 2);
     ctx.fillText('50 Hz', w - 28, h - 2);
+    if (syn) ctx.fillText('示意频谱 · 由心率合成波形计算，非实测', 4, 12);
   }
 
   function apply(st) {
