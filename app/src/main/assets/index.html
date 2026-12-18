@@ -50,6 +50,11 @@
   #msg { position: absolute; bottom: 10px; font-size: 12px; color: #7c5f68;
     max-width: 88%; text-align: center; line-height: 1.5; }
 
+  #tabs { display: flex; gap: 8px; padding: 0 14px 6px; position: relative; z-index: 2; }
+  .tab { flex: 1; padding: 7px 0; border-radius: 8px; border: 1px solid #3a2430;
+    background: #160c12; color: #a98a94; font-size: 12px; }
+  .tab.active { background: #7a1626; color: #ffe3e8; border-color: #b03040; }
+
   #chartBox { position: relative; z-index: 1; height: 30%; padding: 0 12px 8px; }
   canvas { width: 100%; height: 100%; display: block; }
 
@@ -126,6 +131,11 @@
     <div id="msg"></div>
   </div>
 
+  <div id="tabs">
+    <button class="tab active" data-v="trend">心率趋势</button>
+    <button class="tab" data-v="wave">心电波形</button>
+    <button class="tab" data-v="spec">频谱 FFT</button>
+  </div>
   <div id="chartBox"><canvas id="chart"></canvas></div>
   <div id="bottomBar"><button id="aiBtn">AI 诊断</button></div>
 </div>
@@ -235,13 +245,13 @@
   var lastPace = 0;
 
   function setPace(hr) {
-    if (!hr || hr <= 0) hr = 75;
-    hr = Math.max(40, Math.min(180, hr));
-    if (Math.abs(hr - lastPace) < 2) return;
+    if (!hr || hr <= 0) hr = 75;                 // 没信号时用默认 75 bpm
+    hr = Math.max(40, Math.min(180, hr));        // 限幅，避免动画过快/过慢
+    if (Math.abs(hr - lastPace) < 2) return;     // 心率变化小于 2 才不重设，防止抖动
     lastPace = hr;
-    var beat = 60 / hr;
+    var beat = 60 / hr;                          // 一个心动周期（秒）
     beatAnim.setAttribute('dur', beat.toFixed(3) + 's');
-    scrollAnim.setAttribute('dur', (beat * 3).toFixed(3) + 's');
+    scrollAnim.setAttribute('dur', (beat * 3).toFixed(3) + 's');  // 波形里有 3 个心跳
   }
 
   /* ================= 心率显示 ================= */
@@ -257,15 +267,41 @@
     draw();
   }
 
+  var view = 'trend';
+  var waveSamples = null;       // Uint8Array，0..255（= 0..3300 mV）
+  var WAVE_FS = 100;            // 波形采样率 Hz（固件 500 Hz 每 5 点平均）
+
+  function gridLines(w, h, nx, ny) {
+    ctx.strokeStyle = 'rgba(255,110,110,.09)';
+    ctx.lineWidth = 1;
+    for (var y = 0; y <= ny; y++) {
+      var yy = Math.round(h * y / ny) + .5;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
+    }
+    for (var x = 0; x <= nx; x++) {
+      var xx = Math.round(w * x / nx) + .5;
+      ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, h); ctx.stroke();
+    }
+  }
+
+  function hint(text) {
+    ctx.fillStyle = '#7c5f68';
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, ctx.canvas.width / (window.devicePixelRatio || 1) / 2, 20);
+    ctx.textAlign = 'left';
+  }
+
   function draw() {
     var r = cvs.getBoundingClientRect(), w = r.width, h = r.height;
     ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(255,110,110,.09)';
-    ctx.lineWidth = 1;
-    for (var y = 0; y <= 4; y++) {
-      var yy = Math.round(h * y / 4) + .5;
-      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-    }
+    if (view === 'wave') { drawWave(w, h); return; }
+    if (view === 'spec') { drawSpec(w, h); return; }
+    drawTrend(w, h);
+  }
+
+  function drawTrend(w, h) {
+    gridLines(w, h, 0, 4);
     if (samples.length < 2) return;
 
     var lo = 40, hi = 160;
@@ -298,6 +334,100 @@
     ctx.fill();
   }
 
+  function drawWave(w, h) {
+    gridLines(w, h, 8, 4);
+    if (!waveSamples || waveSamples.length < 4) { hint('等待心电波形上报…'); return; }
+
+    var n = waveSamples.length;
+    var lo = 255, hi = 0;
+    for (var i = 0; i < n; i++) { lo = Math.min(lo, waveSamples[i]); hi = Math.max(hi, waveSamples[i]); }
+    if (hi - lo < 24) { var mid = (hi + lo) / 2; lo = mid - 12; hi = mid + 12; }
+
+    var pad = 4;
+    ctx.beginPath();
+    for (var j = 0; j < n; j++) {
+      var x = j * w / (n - 1);
+      var y = h - ((waveSamples[j] - lo) / (hi - lo) * (h - pad * 2) + pad);
+      if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#ff6b78';
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = '#ff5a6a88';
+    ctx.shadowBlur = 4;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = '#7c5f68';
+    ctx.font = '10px sans-serif';
+    ctx.fillText(n + ' 点 · 100 Hz · 2 s', 4, 12);
+    ctx.fillText('8-bit · 云端上报', 4, h - 4);
+  }
+
+  /* 迭代基 2 FFT */
+  function fft(re, im) {
+    var n = re.length;
+    for (var i = 1, j = 0; i < n; i++) {
+      var bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        var tr = re[i]; re[i] = re[j]; re[j] = tr;
+        var ti = im[i]; im[i] = im[j]; im[j] = ti;
+      }
+    }
+    for (var len = 2; len <= n; len <<= 1) {
+      var ang = -2 * Math.PI / len;
+      var wr = Math.cos(ang), wi = Math.sin(ang);
+      for (var i2 = 0; i2 < n; i2 += len) {
+        var cr = 1, ci = 0;
+        for (var j2 = 0; j2 < len / 2; j2++) {
+          var ur = re[i2 + j2], ui = im[i2 + j2];
+          var vr = re[i2 + j2 + len / 2] * cr - im[i2 + j2 + len / 2] * ci;
+          var vi = re[i2 + j2 + len / 2] * ci + im[i2 + j2 + len / 2] * cr;
+          re[i2 + j2] = ur + vr; im[i2 + j2] = ui + vi;
+          re[i2 + j2 + len / 2] = ur - vr; im[i2 + j2 + len / 2] = ui - vi;
+          var ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr;
+        }
+      }
+    }
+  }
+
+  function drawSpec(w, h) {
+    gridLines(w, h, 5, 4);
+    if (!waveSamples || waveSamples.length < 16) { hint('等待心电波形上报…'); return; }
+
+    var N = 256;
+    var re = new Float64Array(N), im = new Float64Array(N);
+    var n = Math.min(waveSamples.length, N);
+    var mean = 0;
+    for (var i = 0; i < n; i++) mean += waveSamples[i];
+    mean /= n;
+    for (var k = 0; k < n; k++) re[k] = waveSamples[k] - mean;
+    fft(re, im);
+
+    var half = N / 2;
+    var mag = new Float64Array(half);
+    var maxM = 1;
+    for (var b = 1; b < half; b++) {
+      mag[b] = Math.sqrt(re[b] * re[b] + im[b] * im[b]);
+      if (mag[b] > maxM) maxM = mag[b];
+    }
+
+    var bw = w / (half - 1);
+    for (var c = 1; c < half; c++) {
+      var bh = mag[c] / maxM * (h - 10);
+      ctx.fillStyle = c === 0 ? '#ffd6dc' : '#ff5a6a';
+      ctx.fillRect(c * bw - bw * 0.35, h - bh, Math.max(1, bw * 0.7), bh);
+    }
+
+    ctx.fillStyle = '#7c5f68';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('0', 2, h - 2);
+    ctx.fillText('25 Hz', w / 2 - 12, h - 2);
+    ctx.fillText('50 Hz', w - 28, h - 2);
+  }
+
   function apply(st) {
     var dot = $('dot'), hr = $('hr'), msg = $('msg'), status = $('status');
     if (st.cfg === false) {
@@ -310,12 +440,21 @@
       var fresh = (st.age >= 0 && st.age <= 90);
       dot.className = fresh ? 'dot on' : 'dot';
       status.textContent = fresh ? '在线' : '离线（旧数据）';
-      hr.textContent = st.hr;
+      hr.textContent = (st.hr > 0) ? st.hr : "--";
       hr.className = st.hr > 120 ? 'warn' : (st.hr > 0 && st.hr < 50 ? 'low' : '');
       var t = st.evt ? ('云端时间 ' + st.evt.replace('T', ' ').replace('Z', '') + ' UTC') : '';
       if (st.age >= 0) t += (t ? ' · ' : '') + st.age + ' 秒前';
       msg.textContent = t;
       setPace(st.hr);
+      if (st.ecg) {
+        try {
+          var bin = atob(st.ecg);
+          var wa = new Uint8Array(bin.length);
+          for (var wi = 0; wi < bin.length; wi++) wa[wi] = bin.charCodeAt(wi);
+          waveSamples = wa;
+          if (view !== 'trend') draw();
+        } catch (e) { /* ignore */ }
+      }
       if (st.hr !== lastHr) {
         lastHr = st.hr;
         samples.push(st.hr);
@@ -391,6 +530,15 @@
     openReport('AI 诊断', '正在根据最近的心率生成诊断…', true);
   };
   $('reportClose').onclick = function () { $('report').classList.remove('show'); };
+
+  $('tabs').onclick = function (ev) {
+    var el = ev.target;
+    if (!el || !el.getAttribute || !el.getAttribute('data-v')) return;
+    view = el.getAttribute('data-v');
+    var ts = document.querySelectorAll('.tab');
+    for (var i = 0; i < ts.length; i++) ts[i].className = (ts[i] === el) ? 'tab active' : 'tab';
+    draw();
+  };
 
   window.addEventListener('resize', fitCanvas);
   setInterval(tick, 1000);

@@ -20,6 +20,9 @@ void L610_Init(void);
 void L610_Task(uint16_t heartRate);
 
 /* 给 LCD 显示用："OK" 已连上 / ".." 连接中 / "ER" 出错重试 */
+/* main.c 提供：导出最近 100 Hz 的 8 位波形，返回点数 */
+uint16_t    Ecg_ExportWave(uint8_t *out, uint16_t maxOut);
+
 const char *L610_StatusText(void);
 uint8_t     L610_HasError(void);
 

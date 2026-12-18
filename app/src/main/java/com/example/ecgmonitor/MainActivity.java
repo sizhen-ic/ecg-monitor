@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
 
     /** 心率历史：{时间戳ms, 心率} */
     private final ArrayList<long[]> hist = new ArrayList<>();
+    private volatile String lastEvt = "";
 
     private volatile String reportJson = "{\"seq\":0,\"status\":\"idle\",\"text\":\"\",\"auto\":false}";
     private volatile int reportSeq = 0;
@@ -83,13 +84,14 @@ public class MainActivity extends Activity {
                 && !get("device", "").isEmpty();
     }
 
-    private void publish(boolean ok, Integer hr, String evt, String err, long age) {
+    private void publish(boolean ok, Integer hr, String evt, String err, String ecg, long age) {
         try {
             JSONObject o = new JSONObject();
             o.put("ok", ok);
             o.put("hr", (hr == null) ? JSONObject.NULL : hr);
             o.put("evt", evt == null ? "" : evt);
             o.put("err", err == null ? "" : err);
+            o.put("ecg", ecg == null ? "" : ecg);
             o.put("age", age);
             o.put("cfg", configured());
             stateJson = o.toString();
@@ -123,7 +125,7 @@ public class MainActivity extends Activity {
             public void run() {
                 while (true) {
                     if (!configured()) {
-                        publish(false, null, "", "未配置：点右上角齿轮填 AK/SK", -1);
+                        publish(false, null, "", "未配置：点右上角齿轮填 AK/SK", "", -1);
                     } else {
                         try {
                             String body = HwCloud.queryShadow(
@@ -135,6 +137,7 @@ public class MainActivity extends Activity {
                                     get("region", DEF_REGION));
                             Integer hr = null;
                             String evt = "";
+                            String ecg = "";
                             JSONObject o = new JSONObject(body);
                             JSONArray arr = o.getJSONArray("shadow");
                             for (int i = 0; i < arr.length(); i++) {
@@ -147,15 +150,17 @@ public class MainActivity extends Activity {
                                 if (props != null && props.has("HeartRate")) {
                                     hr = props.optInt("HeartRate", 0);
                                     evt = rep.optString("event_time", "");
+                                    ecg = props.optString("ECG", "");
                                     break;
                                 }
                             }
                             if (hr == null) {
-                                publish(false, null, "", "设备还没有上报过 HeartRate", -1);
+                                publish(false, null, "", "设备还没有上报过 HeartRate", "", -1);
                             } else {
                                 long age = ageSeconds(evt);
-                                publish(true, hr, evt, "", age);
-                                if (age >= 0 && age <= 30) {
+                                publish(true, hr, evt, "", ecg, age);
+                                if (age >= 0 && age <= 30 && !evt.equals(lastEvt)) {
+                                    lastEvt = evt;
                                     addSample(hr);
                                     maybeAutoDiagnose(hr);
                                 }
@@ -168,7 +173,7 @@ public class MainActivity extends Activity {
                             if (msg.contains("401") || msg.contains("Authentication")) {
                                 msg = "AK/SK 不对，或签名被拒";
                             }
-                            publish(false, null, "", msg, -1);
+                            publish(false, null, "", msg, "", -1);
                         }
                     }
                     try {
@@ -363,7 +368,7 @@ public class MainActivity extends Activity {
                 ed.putString("region", o.optString("region", DEF_REGION).trim());
                 ed.putString("dskey", o.optString("dskey", "").trim());
                 ed.apply();
-                publish(false, null, "", "已保存，正在连接…", -1);
+                publish(false, null, "", "已保存，正在连接…", "", -1);
             } catch (Exception ignored) {
             }
         }

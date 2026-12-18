@@ -36,8 +36,10 @@
 #define L610_HMCON        "AT+HMCON=0,60,\"" L610_SERVER_IP "\",\"" L610_PORT_STR \
                           "\",\"" L610_DEVICE_ID "\",\"" L610_DEVICE_PWD "\",0\r\n"
 
-#define L610_PUB_PERIOD   5000u    /* 上报周期 ms（想更密就改小，注意云端配额） */
-#define L610_RX_MAX       384u
+#define L610_PUB_PERIOD   10000u   /* 上报周期 ms（含 2 s 波形；10 s = 8640 条/天，< 1 万配额） */
+#define L610_ECG_EN       1
+#define L610_ECG_N        200u     /* 波形点数：200 点 @100 Hz = 2 秒        */
+#define L610_RX_MAX       1024u  /* 要装下 AT+HMPUB 的回显（~454 字符）+ 应答 */
 #define L610_RETRY_MAX    3u
 
 typedef enum
@@ -106,7 +108,44 @@ static uint8_t u32_str(uint32_t v, char *buf)
     return n;
 }
 
-static uint16_t build_json(char *out, uint16_t cap, uint16_t hr)
+/* Base64 编码（ECG 波形用） */
+static const char s_B64Tbl[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static uint16_t b64_encode(const uint8_t *src, uint16_t n, char *dst)
+{
+    uint16_t i = 0u, o = 0u;
+
+    while ((uint16_t)(i + 3u) <= n)
+    {
+        uint32_t v = ((uint32_t)src[i] << 16) | ((uint32_t)src[i + 1u] << 8) | src[i + 2u];
+        dst[o++] = s_B64Tbl[(v >> 18) & 63u];
+        dst[o++] = s_B64Tbl[(v >> 12) & 63u];
+        dst[o++] = s_B64Tbl[(v >> 6) & 63u];
+        dst[o++] = s_B64Tbl[v & 63u];
+        i += 3u;
+    }
+    if ((uint16_t)(n - i) == 1u)
+    {
+        uint32_t v = (uint32_t)src[i] << 16;
+        dst[o++] = s_B64Tbl[(v >> 18) & 63u];
+        dst[o++] = s_B64Tbl[(v >> 12) & 63u];
+        dst[o++] = '=';
+        dst[o++] = '=';
+    }
+    else if ((uint16_t)(n - i) == 2u)
+    {
+        uint32_t v = ((uint32_t)src[i] << 16) | ((uint32_t)src[i + 1u] << 8);
+        dst[o++] = s_B64Tbl[(v >> 18) & 63u];
+        dst[o++] = s_B64Tbl[(v >> 12) & 63u];
+        dst[o++] = s_B64Tbl[(v >> 6) & 63u];
+        dst[o++] = '=';
+    }
+    dst[o] = '\0';
+    return o;
+}
+
+static uint16_t build_json(char *out, uint16_t cap, uint16_t hr, const char *b64)
 {
     char num[12];
     (void)cap;
@@ -117,6 +156,12 @@ static uint16_t build_json(char *out, uint16_t cap, uint16_t hr)
     strcat(out, "\":");
     (void)u32_str((uint32_t)hr, num);
     strcat(out, num);
+    if (b64 != 0)
+    {
+        strcat(out, ",\"ECG\":\"");
+        strcat(out, b64);
+        strcat(out, "\"");
+    }
     strcat(out, "}}]}");
     return (uint16_t)strlen(out);
 }
@@ -177,13 +222,19 @@ static void retry_or_fail(void)
 
 static void l610_publish(uint16_t hr)
 {
-    char json[128];
-    char esc[192];
-    char cmd[320];
+    static char json[520];
+    static char esc[700];
+    static char cmd[860];
+    static char b64buf[280];
+    static uint8_t wave[L610_ECG_N];
     char num[12];
     uint16_t len;
+    uint16_t wn;
 
-    len = build_json(json, (uint16_t)sizeof(json), hr);
+    wn = Ecg_ExportWave(wave, (uint16_t)L610_ECG_N);
+    (void)b64_encode(wave, wn, b64buf);
+
+    len = build_json(json, (uint16_t)sizeof(json), hr, b64buf);
     escape_json(json, esc);
     (void)u32_str((uint32_t)len, num);
 

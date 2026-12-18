@@ -28,6 +28,16 @@
 
 L610 用 USB 供电（4G 需要），AT 走 UART1。
 
+## 2.5 波形上报
+
+`l610_publish()` 每次先调 `Ecg_ExportWave(wave, 200)`（在 `main.c`，见 `ecg_wave_export.c`）
+从环形缓冲里取最近 2 s 的滤波后波形 → 100 Hz（5 点平均）→ 8 位 → Base64（268 字符），
+再拼进 JSON 的 `ECG` 字段，和 `HeartRate` 一起用一条 `AT+HMPUB` 发出。
+
+- 周期 `L610_PUB_PERIOD` = 10000 ms（8,640 条/天，< IoTDA 免费单元 1 万条/天上限）
+- 一条 `AT+HMPUB` 实测最长约 482 字符（payload ≤ 383 B），200 个采样点时 payload 355 B / 行 454 字符，安全
+- RX 缓冲 `L610_RX_MAX` 必须 ≥ 1024：模组会回显整条指令（454 字符）+ 应答
+
 ## 3. 状态机
 
 ```
