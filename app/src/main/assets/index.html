@@ -336,7 +336,7 @@
 
   function drawWave(w, h) {
     gridLines(w, h, 8, 4);
-    if (!waveSamples || waveSamples.length < 4) { hint('等待心电波形上报…'); return; }
+    if (!waveSamples || waveSamples.length < 4) { hint('暂无心电波形：当前设备只上报心率'); return; }
 
     var n = waveSamples.length;
     var lo = 255, hi = 0;
@@ -395,7 +395,7 @@
 
   function drawSpec(w, h) {
     gridLines(w, h, 5, 4);
-    if (!waveSamples || waveSamples.length < 16) { hint('等待心电波形上报…'); return; }
+    if (!waveSamples || waveSamples.length < 16) { hint('暂无心电波形：当前设备只上报心率'); return; }
 
     var N = 256;
     var re = new Float64Array(N), im = new Float64Array(N);
@@ -454,6 +454,9 @@
           waveSamples = wa;
           if (view !== 'trend') draw();
         } catch (e) { /* ignore */ }
+      } else if (waveSamples) {
+        waveSamples = null;
+        if (view !== 'trend') draw();
       }
       if (st.hr !== lastHr) {
         lastHr = st.hr;
