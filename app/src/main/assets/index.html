@@ -527,7 +527,7 @@
 
   function renderReport(r) {
     var title = r.auto ? '⚠ 异常心率提醒' : 'AI 诊断';
-    if (r.status === 'running') openReport(title, '正在根据最近的心率生成诊断…', true);
+    if (r.status === 'running') openReport(title, '正在根据最近的心率和心电波形生成诊断…', true);
     else openReport(title, r.text || '（空）', false);
   }
 
@@ -568,7 +568,7 @@
 
   $('aiBtn').onclick = function () {
     try { window.Ecg.diagnose(); } catch (e) {}
-    openReport('AI 诊断', '正在根据最近的心率生成诊断…', true);
+    openReport('AI 诊断', '正在根据最近的心率和心电波形生成诊断…', true);
   };
   $('reportClose').onclick = function () { $('report').classList.remove('show'); };
 

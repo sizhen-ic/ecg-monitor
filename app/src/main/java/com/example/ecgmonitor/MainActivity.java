@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     /** 心率历史：{时间戳ms, 心率} */
     private final ArrayList<long[]> hist = new ArrayList<>();
     private volatile String lastEvt = "";
+    private volatile String lastEcg = "";
 
     private volatile String reportJson = "{\"seq\":0,\"status\":\"idle\",\"text\":\"\",\"auto\":false}";
     private volatile int reportSeq = 0;
@@ -159,6 +160,7 @@ public class MainActivity extends Activity {
                             } else {
                                 long age = ageSeconds(evt);
                                 publish(true, hr, evt, "", ecg, age);
+                                lastEcg = ecg;
                                 if (age >= 0 && age <= 30 && !evt.equals(lastEvt)) {
                                     lastEvt = evt;
                                     addSample(hr);
@@ -272,10 +274,121 @@ public class MainActivity extends Activity {
         if (auto) {
             sb.append("【系统告警】当前心率超出安全范围（>120 或 <50），请重点说明风险与处理建议。\n");
         }
-        sb.append("\n请输出一份简短的中文监护提示，包含：1) 是否在成人静息正常范围（60-100 bpm）；"
-                + "2) 趋势（升高/下降/平稳）；3) 可能的影响因素；4) 建议（复测/休息/就医）。"
+        sb.append("\n");
+        sb.append(buildWaveSection());
+        sb.append("\n请结合【心率序列】和【心电波形】输出一份简短的中文监护提示，包含："
+                + "1) 心率是否在成人静息正常范围（60-100 bpm）；"
+                + "2) 心率趋势（升高/下降/平稳）；"
+                + "3) 波形形态与节律：R 波是否规律出现、R-R 间期是否均匀、QRS 是否异常增宽、"
+                + "有无明显基线漂移或噪声（区分伪差与真实波形）；"
+                + "4) 可能的影响因素；5) 建议（复测/休息/就医）。"
+                + "若波形数据缺失或质量差要明确说明，不要臆造波形细节。"
                 + "结尾必须注明：本提示由 AI 生成，不能替代医生诊断，如出现胸痛、晕厥、呼吸困难请立即就医。"
                 + "控制在 220 字以内。");
+        return sb.toString();
+    }
+
+    /** 把最近一次上报的 ECG 波形（200 点 8 位、100 Hz）整理成给模型看的文字：统计特征 + 50 点轮廓 */
+    private String buildWaveSection() {
+        String e = lastEcg == null ? "" : lastEcg.trim();
+        if (e.isEmpty()) {
+            return "【心电波形】本次上报没有波形数据（设备只上传了心率，没有 ECG 字段）。\n";
+        }
+        byte[] w;
+        try {
+            w = android.util.Base64.decode(e, android.util.Base64.DEFAULT);
+        } catch (Exception ex) {
+            return "【心电波形】波形数据解码失败。\n";
+        }
+        int n = w.length;
+        if (n < 20) {
+            return "【心电波形】数据太短（" + n + " 点），无法分析。\n";
+        }
+
+        int mn = 255, mx = 0, sum = 0;
+        for (int i = 0; i < n; i++) {
+            int v = w[i] & 0xff;
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+            sum += v;
+        }
+        double mean = (double) sum / n;
+
+        double dsum = 0;
+        for (int i = 1; i < n; i++) dsum += Math.abs((w[i] & 0xff) - (w[i - 1] & 0xff));
+        double noise = dsum / (n - 1);
+
+        double bmin = 1e9, bmax = -1e9;
+        for (int i = 0; i + 20 <= n; i += 5) {
+            double s = 0;
+            for (int j = 0; j < 20; j++) s += (w[i + j] & 0xff);
+            double a = s / 20.0;
+            if (a < bmin) bmin = a;
+            if (a > bmax) bmax = a;
+        }
+
+        double thr = mean + 0.55 * (mx - mean);
+        int lastPeak = -100, peaks = 0, rrSum = 0, rrCnt = 0, qrsSum = 0;
+        double rrSum2 = 0;
+        StringBuilder rrTxt = new StringBuilder();
+        for (int i = 1; i < n - 1; i++) {
+            int v = w[i] & 0xff;
+            if (v >= (w[i - 1] & 0xff) && v >= (w[i + 1] & 0xff) && v > thr && i - lastPeak >= 15) {
+                peaks++;
+                if (lastPeak > 0) {
+                    int rr = (i - lastPeak) * 10;
+                    rrSum += rr; rrCnt++; rrSum2 += (double) rr * rr;
+                    rrTxt.append(rr).append(' ');
+                }
+                lastPeak = i;
+                double half = mean + 0.3 * (v - mean);
+                int l = i, r = i;
+                while (l > 0 && (w[l - 1] & 0xff) > half) l--;
+                while (r < n - 1 && (w[r + 1] & 0xff) > half) r++;
+                qrsSum += (r - l + 1) * 10;
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("【心电波形】最近一次上报的波形：单导联，100 Hz，").append(n)
+          .append(" 个采样点（").append(n / 100.0).append(" 秒），8 位量化 0–255 线性对应 0–3300 mV。\n");
+        sb.append("程序自动提取的波形特征：\n");
+        int amp = mx - mn;
+        sb.append("- 幅度：最小 ").append(mn).append("，最大 ").append(mx)
+          .append("，峰峰值 ").append(amp).append("（约 ").append(Math.round(amp * 3300.0 / 255.0))
+          .append(" mV），均值 ").append(Math.round(mean)).append("\n");
+        if (amp < 20) {
+            sb.append("- 波形几乎是一条直线（幅度过小，可能没有接信号源或幅度很低）\n");
+        }
+        if (peaks > 0) {
+            sb.append("- 检出 R 波 ").append(peaks).append(" 个");
+            if (rrCnt > 0) {
+                double rrMean = (double) rrSum / rrCnt;
+                double var = rrSum2 / rrCnt - rrMean * rrMean;
+                double sdnn = Math.sqrt(Math.max(0, var));
+                sb.append("；R-R 间期（ms）：").append(rrTxt.toString().trim())
+                  .append("；平均 ").append(Math.round(rrMean)).append(" ms → 约 ")
+                  .append(Math.round(60000.0 / rrMean)).append(" bpm；SDNN ")
+                  .append(Math.round(sdnn)).append(" ms")
+                  .append(sdnn < 20 ? "（节律规整）" : (sdnn < 50 ? "（轻度不齐）" : "（明显不齐）"));
+            } else {
+                sb.append("（2 秒内不足 2 个，无法计算 R-R 间期）");
+            }
+            if (qrsSum > 0) sb.append("；QRS 宽度约 ").append(Math.round((double) qrsSum / peaks)).append(" ms");
+            sb.append("\n");
+        } else {
+            sb.append("- 未检出清晰的 R 波（可能幅度低、噪声大或不是典型心电波形）\n");
+        }
+        sb.append("- 高频噪声（相邻点差均值）：").append(Math.round(noise * 10) / 10.0);
+        sb.append(noise < 6 ? "（较低）" : (noise < 15 ? "（中等）" : "（较高，可能有干扰/伪差）")).append("\n");
+        sb.append("- 基线漂移（20 点滑动平均的峰峰值）：").append(Math.round(bmax - bmin)).append("\n");
+
+        sb.append("- 波形轮廓（从旧到新，每 4 点取 1，0–255 的数）：");
+        for (int i = 0; i < n; i += 4) {
+            sb.append(w[i] & 0xff);
+            if (i + 4 < n) sb.append(',');
+        }
+        sb.append("\n");
         return sb.toString();
     }
 
@@ -293,7 +406,7 @@ public class MainActivity extends Activity {
         body.put("model", "deepseek-chat");
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system")
-                .put("content", "你是一名严谨的心电监护助手，只根据给定心率数据做常识性提示，不做确诊。"));
+                .put("content", "你是一名严谨的心电监护助手，只根据给定心率数据和单导联心电波形特征做常识性提示，不做确诊；波形数据缺失或质量差时要说明。"));
         msgs.put(new JSONObject().put("role", "user").put("content", prompt));
         body.put("messages", msgs);
         body.put("temperature", 0.3);
