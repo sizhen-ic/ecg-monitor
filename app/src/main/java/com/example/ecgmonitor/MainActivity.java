@@ -1,6 +1,8 @@
 package com.example.ecgmonitor;
 
 import android.app.Activity;
+import android.media.AudioAttributes;
+import android.speech.tts.TextToSpeech;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
@@ -54,6 +56,10 @@ public class MainActivity extends Activity {
     private volatile int reportSeq = 0;
     private volatile boolean diagnosing = false;
     private long lastAutoMs = 0L;
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
+    private long lastVoiceMs = 0L;
+    private static final long VOICE_COOLDOWN_MS = 60_000L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +76,36 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
 
         startPoller();
+
+        tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    int r = tts.setLanguage(Locale.CHINA);
+                    ttsReady = (r != TextToSpeech.LANG_MISSING_DATA
+                            && r != TextToSpeech.LANG_NOT_SUPPORTED);
+                    try {
+                        tts.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build());
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (tts != null) {
+                tts.stop();
+                tts.shutdown();
+            }
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
     }
 
     private String get(String key, String def) {
@@ -165,6 +201,7 @@ public class MainActivity extends Activity {
                                     lastEvt = evt;
                                     addSample(hr);
                                     maybeAutoDiagnose(hr);
+                                    maybeVoiceAlarm(hr);
                                 }
                             }
                         } catch (Exception e) {
@@ -187,6 +224,37 @@ public class MainActivity extends Activity {
         });
         t.setDaemon(true);
         t.start();
+    }
+
+    // ---------------------------------------------------------------- 语音报警
+    private void maybeVoiceAlarm(int hr) {
+        if (hr <= 0) {
+            return;
+        }
+        if (!(hr > HI || hr < LO)) {
+            return;
+        }
+        if (!sp.getBoolean("voice", true)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastVoiceMs < VOICE_COOLDOWN_MS) {
+            return;
+        }
+        lastVoiceMs = now;
+        speakAlarm(hr);
+    }
+
+    private void speakAlarm(int hr) {
+        String text = (hr > HI)
+                ? "心率异常报警。当前心率 " + hr + " 次每分钟，高于正常范围，请及时关注。"
+                : "心率异常报警。当前心率 " + hr + " 次每分钟，低于正常范围，请及时关注。";
+        try {
+            if (tts != null && ttsReady) {
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ecg_alarm");
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void maybeAutoDiagnose(int hr) {
@@ -462,6 +530,7 @@ public class MainActivity extends Activity {
                 o.put("device", get("device", DEF_DEVICE));
                 o.put("region", get("region", DEF_REGION));
                 o.put("dskey", sp.getString("dskey", ""));
+                o.put("voice", sp.getBoolean("voice", true));
                 return o.toString();
             } catch (Exception e) {
                 return "{}";
@@ -480,6 +549,7 @@ public class MainActivity extends Activity {
                 ed.putString("device", o.optString("device", DEF_DEVICE).trim());
                 ed.putString("region", o.optString("region", DEF_REGION).trim());
                 ed.putString("dskey", o.optString("dskey", "").trim());
+                ed.putBoolean("voice", o.optBoolean("voice", true));
                 ed.apply();
                 publish(false, null, "", "已保存，正在连接…", "", -1);
             } catch (Exception ignored) {
