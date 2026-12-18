@@ -2,6 +2,8 @@ package com.example.ecgmonitor;
 
 import android.app.Activity;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.speech.tts.TextToSpeech;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -58,6 +60,8 @@ public class MainActivity extends Activity {
     private long lastAutoMs = 0L;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
+    private volatile int ttsLang = 0;   // 0=不可用 1=中文 2=英文
+    private ToneGenerator toneGen;
     private long lastVoiceMs = 0L;
     private static final long VOICE_COOLDOWN_MS = 60_000L;
 
@@ -81,9 +85,6 @@ public class MainActivity extends Activity {
             @Override
             public void onInit(int status) {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
-                    int r = tts.setLanguage(Locale.CHINA);
-                    ttsReady = (r != TextToSpeech.LANG_MISSING_DATA
-                            && r != TextToSpeech.LANG_NOT_SUPPORTED);
                     try {
                         tts.setAudioAttributes(new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_ALARM)
@@ -91,6 +92,18 @@ public class MainActivity extends Activity {
                                 .build());
                     } catch (Exception ignored) {
                     }
+                    int r = tts.setLanguage(Locale.CHINA);
+                    if (r != TextToSpeech.LANG_MISSING_DATA
+                            && r != TextToSpeech.LANG_NOT_SUPPORTED) {
+                        ttsLang = 1;   // 中文语音可用
+                    } else {
+                        int r2 = tts.setLanguage(Locale.US);
+                        if (r2 != TextToSpeech.LANG_MISSING_DATA
+                                && r2 != TextToSpeech.LANG_NOT_SUPPORTED) {
+                            ttsLang = 2;   // 只有英文语音
+                        }
+                    }
+                    ttsReady = (ttsLang != 0);
                 }
             }
         });
@@ -246,13 +259,31 @@ public class MainActivity extends Activity {
     }
 
     private void speakAlarm(int hr) {
-        String text = (hr > HI)
-                ? "心率异常报警。当前心率 " + hr + " 次每分钟，高于正常范围，请及时关注。"
-                : "心率异常报警。当前心率 " + hr + " 次每分钟，低于正常范围，请及时关注。";
         try {
-            if (tts != null && ttsReady) {
+            if (tts != null && ttsLang == 1) {
+                String text = (hr > HI)
+                        ? "心率异常报警。当前心率 " + hr + " 次每分钟，高于正常范围，请及时关注。"
+                        : "心率异常报警。当前心率 " + hr + " 次每分钟，低于正常范围，请及时关注。";
                 tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ecg_alarm");
+            } else if (tts != null && ttsLang == 2) {
+                String text = (hr > HI)
+                        ? "Heart rate alarm. Current heart rate " + hr + " beats per minute, above the normal range."
+                        : "Heart rate alarm. Current heart rate " + hr + " beats per minute, below the normal range.";
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ecg_alarm");
+            } else {
+                beepAlarm();   // 没有可用 TTS 时，用提示音兜底
             }
+        } catch (Exception e) {
+            beepAlarm();
+        }
+    }
+
+    private void beepAlarm() {
+        try {
+            if (toneGen == null) {
+                toneGen = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
+            }
+            toneGen.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1200);
         } catch (Exception ignored) {
         }
     }
@@ -531,6 +562,7 @@ public class MainActivity extends Activity {
                 o.put("region", get("region", DEF_REGION));
                 o.put("dskey", sp.getString("dskey", ""));
                 o.put("voice", sp.getBoolean("voice", true));
+                o.put("tts", ttsReady);
                 return o.toString();
             } catch (Exception e) {
                 return "{}";
@@ -559,6 +591,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String report() {
             return reportJson;
+        }
+
+        @JavascriptInterface
+        public void testVoice() {
+            if (tts != null && ttsReady) {
+                speakAlarm(130);
+            } else {
+                beepAlarm();
+            }
         }
 
         @JavascriptInterface

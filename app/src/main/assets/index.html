@@ -168,6 +168,10 @@
   <input id="region" value="cn-north-4" style="margin-top:8px" autocomplete="off">
   <label>心率异常语音报警</label>
   <label class="chk"><input type="checkbox" id="voice" checked> 心率 &gt;120 或 &lt;50 时语音播报（60 秒一次）</label>
+  <div id="voiceState" style="font-size:11px;color:#7c5f68;margin-top:4px"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="act" id="voiceTest" style="background:#1a0f16;color:#c9a3ae">🔊 试听语音报警</button>
+  </div>
   <div class="row">
     <button class="act" id="close">取消</button>
     <button class="act" id="save">保存并连接</button>
@@ -559,6 +563,7 @@
     $('device').value = cfg.device || '';
     $('region').value = cfg.region || 'cn-north-4';
     $('voice').checked = (cfg.voice !== false);
+    $('voiceState').textContent = cfg.tts ? '语音引擎：就绪' : '语音引擎：未就绪（将用提示音代替）';
     $('panel').classList.add('show');
   };
   $('close').onclick = function () { $('panel').classList.remove('show'); };
@@ -572,6 +577,8 @@
     try { window.Ecg.save(JSON.stringify(o)); } catch (e) {}
     $('panel').classList.remove('show');
   };
+
+  $('voiceTest').onclick = function () { try { window.Ecg.testVoice(); } catch (e) {} };
 
   $('aiBtn').onclick = function () {
     try { window.Ecg.diagnose(); } catch (e) {}
